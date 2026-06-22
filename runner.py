@@ -134,7 +134,8 @@ def _spawn_one(idx, wallet, proxy, args, log_handle=None):
         cmd.append("--no-socket")
 
     label = wallet["label"]
-    print(f"[runner] [{idx}] spawn {label} → port {proxy.split(':')[-1]} log={log_path.name}")
+    proxy_port = proxy.split(":")[-1] if proxy and ":" in proxy else "no-proxy"
+    print(f"[runner] [{idx}] spawn {label} → port {proxy_port} log={log_path.name}")
     p = subprocess.Popen(
         cmd,
         env=env,
@@ -161,9 +162,10 @@ def main():
     if not all_wallets:
         print(f"[runner] ✗ no wallets — populate {WALLETS_FILE}", file=sys.stderr)
         return 1
+    # Proxies are OPTIONAL — if you have 0 proxies OR fewer proxies than wallets,
+    # remaining wallets run WITHOUT proxy (share the VPS exit IP). Just warn.
     if not proxies:
-        print(f"[runner] ✗ no proxies — populate {PROXIES_FILE}", file=sys.stderr)
-        return 1
+        print(f"[runner] WARN: no proxies found — all wallets will share VPS exit IP", file=sys.stderr)
 
     if args.labels:
         wanted = {l.strip() for l in args.labels.split(",") if l.strip()}
@@ -187,10 +189,7 @@ def main():
     procs = []
     log_fps = []
     for i, w in wallets_with_idx:
-        proxy = proxies[i] if i < len(proxies) else None
-        if not proxy:
-            print(f"[runner] ✗ no proxy for idx={i} ({w['label']}) — pool exhausted, skipping", file=sys.stderr)
-            continue
+        proxy = proxies[i] if i < len(proxies) else ""
         p, lfp = _spawn_one(i, w, proxy, args)
         procs.append((i, w, p))
         log_fps.append(lfp)
