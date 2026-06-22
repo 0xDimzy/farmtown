@@ -1,0 +1,10 @@
+# Residential proxy list for multi-wallet runner.
+# Format: 1 proxy per line, http://user:pass@host:port
+# Wallets and proxies pair up by INDEX (line 1 = wallets[0], line 2 = wallets[1], etc.)
+# If you have N wallets and fewer than N proxies, remaining wallets run without proxy.
+# Buy residential proxies from IPRoyal, SmartProxy, Bright Data, etc.
+# Datacenter proxies will get captcha'd by Cloudflare — use residential only.
+
+http://user:pass@resi1.example.com:10001
+http://user:pass@resi2.example.com:10002
+http://user:pass@resi3.example.com:10003

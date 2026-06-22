@@ -1,0 +1,23 @@
+[
+  {
+    "label": "main",
+    "name": "ridwan.farm",
+    "address": "YourSolanaWalletPublicKey1111111111111111111111",
+    "key": "YOUR_BASE58_OR_HEX_PRIVATE_KEY_HERE",
+    "is_new": false
+  },
+  {
+    "label": "secondary",
+    "name": "ridwan.farm.2",
+    "address": "SecondSolanaWalletPublicKey222222222222222222222",
+    "key": "YOUR_SECOND_PRIVATE_KEY_HERE",
+    "is_new": false
+  },
+  {
+    "label": "new-acct-01",
+    "name": "ridwan.farm.new",
+    "address": "ThirdSolanaWalletPublicKey333333333333333333333",
+    "key": "YOUR_THIRD_PRIVATE_KEY_HERE",
+    "is_new": true
+  }
+]

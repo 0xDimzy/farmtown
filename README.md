@@ -31,7 +31,7 @@
 
 ```
 bot.py                   ← main loop (auth → snapshot → cycle phases)
-runner.py                ← multi-wallet orchestrator (1 bot per wallet, isolated env)
+runner.py                ← multi-wallet orchestrator (1 bot.py subprocess per wallet, isolated env + state)
 anticaptcha_solver.py    ← AntiCaptcha Turnstile solver (provider 1)
 twocaptcha_solver.py     ← 2Captcha Turnstile solver (provider 2)
 solver_factory.py        ← Pluggable dispatcher (reads SOLVER_PROVIDER from .env)
@@ -197,6 +197,122 @@ When you run on a VPS, Cloudflare Turnstile blocks Supabase's anonymous signup. 
 3. **`SOLVER_PROVIDER=none`** — explicitly disable. The bot will fall back to cached tokens (`.auth-tokens.json` is valid ~24h). After expiry, re-auth fails until you set up a proxy or solver.
 
 > **Note:** If your VPS IP isn't flagged by Cloudflare, you don't need any of this. The bot uses cached Supabase access tokens (40min TTL) and wallet session tokens (24h TTL), so captcha is only needed on first signup or after 24h of offline.
+
+## Multi-wallet setup
+
+For running multiple Solana wallets in parallel, the bot ships with a `runner.py` orchestrator. Each wallet runs in its own subprocess with **isolated** auth tokens, proxy, display name, and state directory — no cross-account leaks.
+
+### Files needed
+
+| File | Status | Purpose |
+|------|--------|---------|
+| `wallets.json` | **required**, gitignored | List of wallets to run |
+| `wallets.json.example` | shipped | Template (copy → rename → edit) |
+| `proxies.txt` | **strongly recommended** | One residential proxy per line |
+| `proxies.txt.example` | shipped | Template |
+
+### Step-by-step
+
+```bash
+cd farmtown-bot
+
+# 1. Copy the templates
+cp wallets.json.example wallets.json
+cp proxies.txt.example proxies.txt
+
+# 2. Edit wallets.json — fill real keys + addresses
+nano wallets.json
+# Format: [{label, name, address, key, is_new}, ...]
+#   label  — short ID, used for state dir (e.g. "main", "new-01")
+#   name   — in-game display name (e.g. "ridwan.farm")
+#   address — Solana public key (base58)
+#   key    — Solana private key (base58 / hex / JSON — auto-detected)
+#   is_new — true if fresh account needing onboarding (skip for existing)
+
+# 3. Edit proxies.txt — one residential proxy URL per line
+nano proxies.txt
+# Format: http://user:pass@host:port  (one per line)
+# Line 1 pairs with wallets[0], line 2 with wallets[1], etc.
+
+# 4. Sanity check (no live socket, no game actions)
+python3 runner.py --check
+
+# 5. List all configured wallets + proxy assignment
+python3 runner.py --list
+
+# 6. Run all wallets (one bot.py subprocess per wallet)
+python3 runner.py --no-socket
+
+# 7. Run a subset
+python3 runner.py --labels main,new-01 --no-socket
+
+# 8. Dry-run (one cycle per wallet, no real actions)
+python3 runner.py --once --dry-run
+```
+
+### How isolation works
+
+`runner.py` spawns one `bot.py` subprocess per wallet with these per-process env vars:
+
+| Env var | Source | Purpose |
+|---------|--------|---------|
+| `WALLET_PRIVATE_KEY` | `wallets.json[i].key` | Per-wallet signing key |
+| `RESIDENTIAL_PROXY_URL` | `proxies.txt[i]` | Per-wallet exit IP (no correlation) |
+| `DISPLAY_NAME` | `wallets.json[i].name` | In-game name |
+| `FARMTOWN_CWD` | `state/<label>/` | Per-wallet auth token persistence |
+| `REFER_FARM` | hardcoded `farm-7c38a31208b6` | Referral attribution for new accounts |
+
+State per wallet lives in `state/<label>/`:
+```
+state/
+├── main/
+│   ├── .auth-tokens.json
+│   ├── .wst-token.json
+│   └── bot.log
+├── secondary/
+│   ├── .auth-tokens.json
+│   ├── .wst-token.json
+│   └── bot.log
+└── new-acct-01/
+    ├── .auth-tokens.json
+    ├── .wst-token.json
+    └── bot.log
+```
+
+### Existing-account seed-on-first-run
+
+If you have an `EXISTING` account (already in the game), `runner.py` will **automatically copy** your root `.auth-tokens.json` + `.wst-token.json` into that wallet's state dir on first run. This saves the new wallet from a fresh Supabase signup (which would hit Cloudflare captcha and burn solver quota). Only seeds if state dir is empty — won't clobber a working state.
+
+### Multi-wallet gotchas
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `[runner] ✗ no wallets` | `wallets.json` missing or empty | `cp wallets.json.example wallets.json && nano wallets.json` |
+| `[runner] ✗ no proxies` | `proxies.txt` missing or empty | `cp proxies.txt.example proxies.txt && nano proxies.txt` |
+| All wallets share one IP | No `proxies.txt` entries | Buy residential proxies (IPRoyal ~$0.80/GB) |
+| `[runner] pool exhausted` | More wallets than proxies | Add proxies or accept no-proxy for some wallets |
+| Bot for "new-acct-01" fails on Turnstile | Fresh wallet = fresh signup = captcha | Set `SOLVER_PROVIDER=anticaptcha` + `ANTICAPTCHA_API_KEY` in root `.env` |
+| `state/<label>/bot.log` empty | subprocess crashed silently | `cat state/<label>/bot.log` for stderr |
+
+### Monitoring all wallets
+
+```bash
+# Live tail of all wallet logs (one per file)
+ls -la state/*/bot.log
+tail -f state/main/bot.log state/secondary/bot.log state/new-acct-01/bot.log
+
+# Quick health check (one line per wallet, last log entry)
+for d in state/*/; do
+  label=$(basename "$d")
+  last=$(tail -1 "$d/bot.log" 2>/dev/null | head -c 100)
+  echo "[$label] $last"
+done
+
+# Stop all bots (kills whole process group)
+pkill -f "python3 runner.py"
+# OR
+pkill -f "python3 -u bot.py"
+```
 
 ## How it works
 
