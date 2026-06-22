@@ -157,16 +157,32 @@ def get_auth_state():
 # ----- supabase + wallet API calls -----
 
 async def _solve_turnstile_if_needed():
-    """Solve Cloudflare Turnstile via AntiCaptcha (~17s, $0.002/solve).
-    Returns captcha_token string, or None if AntiCaptcha not configured / disabled.
-    Cache token in WORKDIR/.turnstile-cache.json (valid ~110s, re-use within window).
+    """Solve Cloudflare Turnstile via active solver (anticaptcha or 2captcha).
+
+    Provider is selected by SOLVER_PROVIDER env (anticaptcha | 2captcha | none).
+    Returns captcha_token string, or None if solver disabled / not configured.
+
+    Cache token in WORKDIR/.turnstile-cache.json (valid ~100s, re-use within window).
     """
-    api_key = os.environ.get("ANTICAPTCHA_API_KEY", "").strip()
-    if not api_key:
-        print("[AUTH] no ANTICAPTCHA_API_KEY — signup will hit captcha_failed")
-        return None
     if os.environ.get("SKIP_CAPTCHA", "").lower() in ("1", "true", "yes"):
         print("[AUTH] SKIP_CAPTCHA=1 — skipping solver (signup may fail)")
+        return None
+
+    try:
+        sys.path.insert(0, str(ROOT))
+        from solver_factory import get_solver, get_api_key
+    except ImportError as e:
+        print(f"[AUTH] cannot import solver_factory: {e}")
+        return None
+
+    solver = get_solver()
+    if solver is None:
+        print("[AUTH] SOLVER_PROVIDER=none or unset — signup will hit captcha_failed")
+        return None
+
+    api_key = get_api_key()
+    if not api_key:
+        print(f"[AUTH] {solver.name} selected but its API key is unset in .env")
         return None
 
     cache_path = WORKDIR / ".turnstile-cache.json"
@@ -179,17 +195,9 @@ async def _solve_turnstile_if_needed():
         except Exception:
             pass
 
-    # Lazy import — solver is optional, only needed for fresh signup
     try:
-        sys.path.insert(0, str(ROOT))
-        from anticaptcha_solver import solve_turnstile, get_balance
-    except ImportError as e:
-        print(f"[AUTH] cannot import anticaptcha_solver: {e}")
-        return None
-
-    try:
-        bal = get_balance(api_key)
-        print(f"[AUTH] anticaptcha balance: ${bal:.4f}")
+        bal = solver.get_balance(api_key)
+        print(f"[AUTH] {solver.name} balance: ${bal:.4f}")
         if bal < 0.001:
             print(f"[AUTH] ⚠ balance too low — signup will fail")
             return None
@@ -199,7 +207,7 @@ async def _solve_turnstile_if_needed():
 
     try:
         token = await asyncio.to_thread(
-            solve_turnstile,
+            solver.solve,
             api_key=api_key,
             website_url=os.environ.get("FARMTOWN_BASE_URL", "https://farmtown-three.vercel.app"),
             website_key=os.environ.get("TURNSTILE_SITEKEY", "0x4AAAAAADn068lY1uOdr9LV"),

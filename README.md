@@ -25,14 +25,16 @@
 - `requests` for REST, `python-socketio[client]` for live WebSocket (optional)
 - `PyNaCl` + `base58` for Solana ed25519 signing
 - `python-dotenv` for `.env`
-- `anticaptcha_solver` (optional) for Turnstile bypass when VPS IP gets captcha'd
+- `solver_factory` (optional) — pluggable Turnstile solver dispatcher (anticaptcha, 2captcha, or none)
 
 ## Architecture
 
 ```
 bot.py                   ← main loop (auth → snapshot → cycle phases)
 runner.py                ← multi-wallet orchestrator (1 bot per wallet, isolated env)
-anticaptcha_solver.py    ← AntiCaptcha Turnstile solver
+anticaptcha_solver.py    ← AntiCaptcha Turnstile solver (provider 1)
+twocaptcha_solver.py     ← 2Captcha Turnstile solver (provider 2)
+solver_factory.py        ← Pluggable dispatcher (reads SOLVER_PROVIDER from .env)
 src/
   wallet.py              ← Solana ed25519 wallet (loads from .env)
   auth.py                ← Supabase anon + SIWS verify + token persistence
@@ -181,6 +183,21 @@ Works the same on local and VPS:
 DRY_RUN=true python3 bot.py --no-socket
 ```
 
+## Captcha solver (optional)
+
+When you run on a VPS, Cloudflare Turnstile blocks Supabase's anonymous signup. Three options, in order of preference:
+
+1. **`RESIDENTIAL_PROXY_URL`** — best option, no per-solve cost. Buy a residential proxy (IPRoyal, SmartProxy, Bright Data) and the signup goes through directly.
+2. **Captcha solver service** — fall back if you don't want a proxy. The bot supports two providers interchangeably:
+   - **AntiCaptcha** — `SOLVER_PROVIDER=anticaptcha` + `ANTICAPTCHA_API_KEY=...` ([dashboard](https://anti-captcha.com))
+   - **2Captcha** — `SOLVER_PROVIDER=2captcha` + `TWOCAPTCHA_API_KEY=...` ([dashboard](https://2captcha.com))
+
+   Both charge ~$0.002 per solve. Min top-up is usually $3-5. Get a key, paste it in `.env`, and the bot handles the rest.
+
+3. **`SOLVER_PROVIDER=none`** — explicitly disable. The bot will fall back to cached tokens (`.auth-tokens.json` is valid ~24h). After expiry, re-auth fails until you set up a proxy or solver.
+
+> **Note:** If your VPS IP isn't flagged by Cloudflare, you don't need any of this. The bot uses cached Supabase access tokens (40min TTL) and wallet session tokens (24h TTL), so captcha is only needed on first signup or after 24h of offline.
+
 ## How it works
 
 A **cycle** is one pass through the loop:
@@ -285,7 +302,10 @@ The server is in maintenance mode. The bot logs the 503, sleeps 30s, retries. No
 VPS IP got captcha'd. Fixes (try in order):
 1. Set `SUPABASE_COOKIE` in `.env` (paste from browser DevTools).
 2. Set `RESIDENTIAL_PROXY_URL` to a residential proxy.
-3. Set `ANTICAPTCHA_API_KEY` (~$0.002/solve, fallback solver).
+3. Set up a Turnstile solver in `.env`:
+   - **AntiCaptcha** (~$0.002/solve): `SOLVER_PROVIDER=anticaptcha` + `ANTICAPTCHA_API_KEY=...`
+   - **2Captcha** (~$0.002/solve): `SOLVER_PROVIDER=2captcha` + `TWOCAPTCHA_API_KEY=...`
+   - Set `SOLVER_PROVIDER=none` to disable solving entirely (signup will fail).
 
 ### `state.player_id` is None / "no tiles" / "disconnected" spam
 
