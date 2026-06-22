@@ -422,6 +422,60 @@ async def _rest_snapshot(access_token, retries=3):
         return
 
 
+async def _try_join_and_create_farm(state, auth_state):
+    """v2.9.6: POST /api/join — auto-creates farm if player has none.
+
+    Called from the streak-2 empty-snapshot recovery path. The web client
+    uses this same endpoint to enter the game; for a brand-new wallet it
+    creates the farm server-side. body: {persistentPlayerId, name}.
+    On success, populates state.farm_slug from the snapshot.
+    """
+    access = auth_state.get("accessToken")
+    wst = auth_state.get("walletSessionToken")
+    if not access or not wst:
+        print("[JOIN] no accessToken / walletSessionToken — cannot call /api/join")
+        return
+    persistent_id = state.player_id
+    display_name = "Farmer"
+    # Try to read displayName from profile (saved in auth state)
+    try:
+        prof = await asyncio.to_thread(
+            net.farm_fetch, "/api/auth/profile",
+            token=access, wallet_session_token=wst, timeout=20
+        )
+        if prof.get("ok") and prof.get("data", {}).get("profile"):
+            p = prof["data"]["profile"]
+            persistent_id = persistent_id or p.get("id")
+            display_name = p.get("displayName") or display_name
+    except Exception as e:
+        print(f"[JOIN] profile fetch exception: {e}")
+    if not persistent_id:
+        print("[JOIN] no persistentPlayerId — cannot call /api/join")
+        return
+    try:
+        r = await asyncio.to_thread(
+            net.farm_fetch, "/api/join", method="POST",
+            token=access, wallet_session_token=wst,
+            body={"persistentPlayerId": persistent_id, "name": display_name},
+            timeout=30
+        )
+        if r.get("ok"):
+            snap = (r.get("data") or {}).get("snapshot") or {}
+            farm_slug = (snap.get("roomId")
+                         or (snap.get("farm") or {}).get("slug")
+                         or snap.get("farmSlug")
+                         or (snap.get("farm") or {}).get("id"))
+            if farm_slug:
+                state.farm_slug = farm_slug
+                print(f"[JOIN] ✓ /api/join auto-created/joined farm — slug={farm_slug}")
+            else:
+                print(f"[JOIN] /api/join OK but no farm slug in snapshot — keys: {list(snap.keys())[:8]}")
+        else:
+            print(f"[JOIN] /api/join failed: {r.get('status')} {((r.get('data') or {}).get('message') or '')[:120]}")
+    except Exception as e:
+        print(f"[JOIN] /api/join exception: {e}")
+
+
 # ----------------------------------------------------------------------
 # v2.9 OTAK: Smart reward claim phase (priority-sorted)
 # ----------------------------------------------------------------------
@@ -829,7 +883,13 @@ async def run_cycle(cycle_index):
                         # Now try snapshot with fresh tokens
                         await _rest_snapshot(auth_state.get("accessToken", ""), retries=3)
                     else:
-                        print(f"[CYCLE #{cycle_index}] ✗ re-auth OK but still no farm_slug (wallet genuinely has no farm)")
+                        # v2.9.6: full_auth already tries /api/join which auto-creates farms.
+                        # If still no slug, the join endpoint likely returned an error — try
+                        # /api/join directly as a last-ditch.
+                        print(f"[CYCLE #{cycle_index}] ✗ re-auth OK but still no farm_slug — trying /api/join directly")
+                        await _try_join_and_create_farm(state, auth_state)
+                        if state.farm_slug:
+                            await _rest_snapshot(auth_state.get("accessToken", ""), retries=3)
                 else:
                     print(f"[CYCLE #{cycle_index}] ✗ re-auth failed: stage={auth_result.get('stage')} err={auth_result.get('error')}")
             except Exception as e:

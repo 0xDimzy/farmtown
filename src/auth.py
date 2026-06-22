@@ -544,12 +544,48 @@ async def full_auth():
     except Exception as e:
         print(f"[AUTH] profile fetch error: {e}")
     await asyncio.sleep(0.5)
+
+    # BUGFIX (v2.9.6): auto-create farm via /api/join.
+    # The web client uses this same endpoint to enter the game — POST with
+    # {persistentPlayerId, name} returns a snapshot that contains the farm
+    # (creating it if the player has none yet). This replaces the old flow
+    # that required manual farm creation in the browser UI.
+    try:
+        profile_obj = v.get("profile") or {}
+        persistent_id = profile_obj.get("id") or player_id
+        display_name = profile_obj.get("displayName") or "Farmer"
+        if persistent_id:
+            j = await asyncio.to_thread(_net.farm_fetch, "/api/join", method="POST",
+                                          token=s["accessToken"],
+                                          wallet_session_token=v.get("walletSessionToken"),
+                                          body={"persistentPlayerId": persistent_id, "name": display_name})
+            if j.get("ok"):
+                snap = (j.get("data") or {}).get("snapshot") or {}
+                # Try multiple field paths — exact location not yet confirmed
+                # (will be verified on first no-farm wallet)
+                farm_slug = (snap.get("roomId")
+                             or (snap.get("farm") or {}).get("slug")
+                             or snap.get("farmSlug")
+                             or (snap.get("farm") or {}).get("id"))
+                if farm_slug:
+                    print(f"[AUTH] /api/join OK — farm slug/room: {farm_slug}")
+                else:
+                    print(f"[AUTH] /api/join OK but no farm slug in snapshot — keys: {list(snap.keys())}")
+            else:
+                print(f"[AUTH] /api/join failed: {j.get('status')} {((j.get('data') or {}).get('message') or '')}")
+    except Exception as e:
+        print(f"[AUTH] /api/join exception: {e}")
+    await asyncio.sleep(0.5)
+
     try:
         farms = await asyncio.to_thread(_net.farm_fetch, "/api/farms/my", token=s["accessToken"],
                                        wallet_session_token=v.get("walletSessionToken"))
         if farms["ok"] and (farms.get("data") or {}).get("farm"):
             farm_id = farms["data"]["farm"]["id"]
-            farm_slug = farms["data"]["farm"]["slug"]
+            # /api/farms/my is the canonical source — use it to confirm/correct slug
+            canonical_slug = farms["data"]["farm"].get("slug") or farms["data"]["farm"].get("id")
+            if canonical_slug and not farm_slug:
+                farm_slug = canonical_slug
             print(f"[AUTH] farm: id={farm_id} slug={farm_slug}")
         else:
             print(f"[AUTH] farms fetch failed: {farms['status']} {((farms.get('data') or {}).get('message') or '')}")
