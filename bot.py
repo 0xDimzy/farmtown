@@ -779,19 +779,82 @@ async def run_cycle(cycle_index):
     started = time.time()
     print(f"\n[CYCLE #{cycle_index}] starting ({len(state.tiles)} tiles, gold={state.gold})")
 
-    # BUGFIX (v2.9.1): if state.player_id is still None (profile fetch failed
-    # AND snapshot didn't load localPlayerId), reload snapshot then skip this
-    # cycle. Otherwise every action silently no-auths → idle socket → server
-    # drops connection → "disconnected" log spam.
+    # BUGFIX (v2.9.5): if state is empty (no player_id, no tiles), categorize
+    # the failure and apply progressive recovery. Prevents infinite sleep-30
+    # loop when wallet has no farm / tokens are stale / profile fetch failed.
+    #
+    # Streak 1: snapshot reload (cheap — uses cached accessToken)
+    # Streak 2: re-run auth.full_auth() (recover from token expiry)
+    # Streak 3+: print fatal diagnostic and exit (surface actionable error)
     if not state.player_id or len(state.tiles) == 0:
-        if not state.player_id:
-            print(f"[CYCLE #{cycle_index}] ⚠ state.player_id=None — reloading snapshot to recover localPlayerId")
+        state._empty_streak = getattr(state, "_empty_streak", 0) + 1
+        auth_state = auth.get_auth_state() or {}
+        has_access = bool(auth_state.get("accessToken"))
+        has_wst = bool(auth_state.get("walletSessionToken"))
+
+        # Categorize for actionable error message
+        if not has_access:
+            reason = "no accessToken (auth not run yet?)"
+        elif not has_wst:
+            reason = "no walletSessionToken (auth incomplete)"
+        elif not state.player_id:
+            reason = "no playerId (profile fetch failed — token may be expired)"
+        elif not state.farm_slug:
+            reason = (
+                "no farm_slug — wallet has no farm yet. "
+                "Create one in-game first (visit farmtown-three.vercel.app, "
+                "log in with this wallet, click 'Create Farm'). "
+                "Bot cannot auto-create farms."
+            )
         else:
-            print(f"[CYCLE #{cycle_index}] ⚠ state has 0 tiles (snapshot didn't load) — reloading")
-        await _rest_snapshot(auth.get_auth_state().get("accessToken", ""), retries=3)
-        if not state.player_id or len(state.tiles) == 0:
-            print(f"[CYCLE #{cycle_index}] ⏸ snapshot still empty — skipping cycle, sleep 30s")
-            await asyncio.sleep(30)
+            reason = "snapshot endpoint returned 0 tiles (server issue?)"
+
+        print(f"[CYCLE #{cycle_index}] ⚠ snapshot empty (streak={state._empty_streak}, reason={reason})")
+
+        # Streak 1: snapshot retry (cheap)
+        if state._empty_streak == 1:
+            await _rest_snapshot(auth_state.get("accessToken", ""), retries=3)
+
+        # Streak 2: re-run full auth (recover from token expiry / new farm)
+        elif state._empty_streak == 2:
+            print(f"[CYCLE #{cycle_index}] 🔄 re-running auth.full_auth() to recover tokens/farm")
+            try:
+                auth_result = await auth.full_auth()
+                if auth_result.get("ok"):
+                    state.farm_slug = auth_result.get("farmSlug") or auth_result.get("farmId")
+                    state.player_id = auth_result.get("playerId") or state.player_id
+                    if state.farm_slug:
+                        print(f"[CYCLE #{cycle_index}] ✓ re-auth OK — farm_slug={state.farm_slug}, playerId={state.player_id}")
+                        # Now try snapshot with fresh tokens
+                        await _rest_snapshot(auth_state.get("accessToken", ""), retries=3)
+                    else:
+                        print(f"[CYCLE #{cycle_index}] ✗ re-auth OK but still no farm_slug (wallet genuinely has no farm)")
+                else:
+                    print(f"[CYCLE #{cycle_index}] ✗ re-auth failed: stage={auth_result.get('stage')} err={auth_result.get('error')}")
+            except Exception as e:
+                print(f"[CYCLE #{cycle_index}] ✗ re-auth exception: {e}")
+
+        # Check if recovery succeeded
+        if state.player_id and len(state.tiles) > 0:
+            state._empty_streak = 0
+            print(f"[CYCLE #{cycle_index}] ✓ snapshot recovered, continuing cycle")
+            # Fall through to normal cycle execution
+        elif state._empty_streak >= 3:
+            # Fatal: stop the bot to surface the issue instead of looping forever
+            print(f"\n{'='*60}")
+            print(f"[FATAL] snapshot empty for {state._empty_streak} consecutive cycles — stopping bot")
+            print(f"[FATAL] root cause: {reason}")
+            print(f"[FATAL] state: playerId={state.player_id} farmSlug={state.farm_slug} tiles={len(state.tiles)}")
+            print(f"[FATAL] fix: address the reason above (usually: create a farm in-game), then restart bot")
+            print(f"{'='*60}\n")
+            # Use os._exit to avoid asyncio cleanup loops
+            import os as _os
+            _os._exit(2)
+        else:
+            # Backoff: 30s → 60s → ... (cap at 5min)
+            backoff = min(30 * (2 ** (state._empty_streak - 1)), 300)
+            print(f"[CYCLE #{cycle_index}] ⏸ snapshot still empty — skipping cycle, sleep {backoff}s")
+            await asyncio.sleep(backoff)
             return started
 
     # BUGFIX (v2.9.3): new-account onboarding — override normal cycle for fresh

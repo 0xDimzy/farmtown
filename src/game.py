@@ -99,6 +99,10 @@ class GameState:
         self.inventory_capacity = 30
         self.last_snapshot = None
         self.player_id = None
+        # BUGFIX (v2.9.5): consecutive empty-snapshot cycles counter — drives
+        # progressive recovery (1=snapshot retry, 2=re-auth, 3+=fatal stop).
+        # Prevents infinite sleep-30 loop when wallet has no farm / tokens.
+        self._empty_streak = 0
         # Idempotency cache — track recently-attempted action IDs to break
         # repeat-loops when server state-sync lags behind (e.g. completeOrder
         # consumed inventory but state.produce didn't decrement, or starter
