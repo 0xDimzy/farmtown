@@ -804,7 +804,8 @@ async def run_cycle(cycle_index):
                 "no farm_slug — wallet has no farm yet. "
                 "Create one in-game first (visit farmtown-three.vercel.app, "
                 "log in with this wallet, click 'Create Farm'). "
-                "Bot cannot auto-create farms."
+                "Bot auto-detects farms via /api/farms/my once it exists, "
+                "but cannot create farms itself (no API endpoint for farm creation)."
             )
         else:
             reason = "snapshot endpoint returned 0 tiles (server issue?)"
