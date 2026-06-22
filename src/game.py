@@ -270,13 +270,31 @@ class GameState:
             self.tiles.append(new_tile)
 
     # ----- tile filters -----
+    def _has_blocker(self, tile):
+        """True if tile has a blocker that must be cleared before hoe/plant.
+
+        Server returns 409 'Clear blocker first' if you hoe/plant a tile
+        whose `blocker` field is anything other than 'none'/null/empty.
+        Common blockers: rocks, weeds, dead-crop stubs after harvest.
+        """
+        b = tile.get("blocker", "none")
+        return b not in (None, "", "none")
+
     def get_empty_tiles(self):
         return [t for t in self.tiles if t.get("ownerState") == TILE_OWNER["OWNED"]
-                and t.get("groundState") in (TILE_GROUND["GRASS"], TILE_GROUND["CLEARED"], "dead")]
+                and t.get("groundState") in (TILE_GROUND["GRASS"], TILE_GROUND["CLEARED"], "dead")
+                and not self._has_blocker(t)]
 
     def get_tilled_tiles(self):
         return [t for t in self.tiles if t.get("ownerState") == TILE_OWNER["OWNED"]
-                and t.get("groundState") == TILE_GROUND["TILLED"]]
+                and t.get("groundState") == TILE_GROUND["TILLED"]
+                and not self._has_blocker(t)]
+
+    def tiles_with_blockers(self):
+        """Owned tiles that need `crop:clear/request` before hoe/plant can run."""
+        return [t for t in self.tiles
+                if t.get("ownerState") == TILE_OWNER["OWNED"]
+                and self._has_blocker(t)]
 
     def get_ready_tiles(self):
         now = _now_ms()

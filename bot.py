@@ -772,6 +772,17 @@ async def run_cycle(cycle_index):
             await humanize.short_jitter(c_base, c_spread)
         await asyncio.sleep(post_batch * 0.7)
 
+    # PHASE 3.5: Clear blockers (rocks/weeds/stubs) — server returns 409
+    # "Clear blocker first" if you hoe/plant on a tile with non-'none' blocker.
+    # Must run BEFORE Phase 4 hoe/plant.
+    blockers = state.tiles_with_blockers()
+    if blockers:
+        print(f"[CYCLE #{cycle_index}] clearBlocker {len(blockers)} tiles (rocks/weeds/stubs)")
+        for t in blockers[:6]:
+            await action_clear(t["x"], t["y"])
+            await humanize.short_jitter(c_base, c_spread)
+        await asyncio.sleep(post_batch * 0.7)
+
     # PHASE 4: Decide what to plant (smart, allow None → buy seeds)
     pick = state.pick_best_crop(PREFERRED_CROPS)
     if not pick:
