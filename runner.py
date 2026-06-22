@@ -46,7 +46,14 @@ REFERRAL_URL = f"https://farmtown-three.vercel.app/?farm={REFER_FARM_DEFAULT}"
 def _load_proxies():
     if not PROXIES_FILE.exists():
         return []
-    return [p.strip() for p in PROXIES_FILE.read_text().splitlines() if p.strip()]
+    proxies = []
+    for raw in PROXIES_FILE.read_text().splitlines():
+        line = raw.strip()
+        # Skip blank lines and comments (# or //)
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        proxies.append(line)
+    return proxies
 
 
 def _load_wallets():
