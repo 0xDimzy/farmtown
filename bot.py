@@ -44,7 +44,7 @@ load_dotenv(dotenv_path=_PROJECT_ROOT / ".env", override=False)
 sys.path.insert(0, str(_PROJECT_ROOT))
 from src import auth, game, humanize, net, socket_client  # noqa: E402
 from src.crops import CROPS, describe_crop, explain_crop_choice  # noqa: E402
-from src.game import GameState, new_action_id, tool_for_blocker  # noqa: E402
+from src.game import GameState, TILE_OWNER, new_action_id, tool_for_blocker  # noqa: E402
 from src.wallet import get_public_key, load_wallet  # noqa: E402
 
 
@@ -261,6 +261,67 @@ async def action_clear(x, y, tool=None):
 
 async def action_clear_dead(x, y):
     return await _emit("crop:clearDead/request", {"roomId": ROOM_ID, "tileX": x, "tileY": y, "clientSentAt": int(time.time() * 1000)})
+
+
+# Tools the server recognizes in 409 "Need X" messages. Used to extract the
+# required tool from an error response so we can retry with the right one.
+# Order matters: longer names first (e.g. 'pickaxe' before 'axe', 'handsaw'
+# before 'saw') to avoid partial matches.
+_KNOWN_TOOLS = [
+    "pickaxe", "handsaw", "watering_can", "shovel", "scythe", "sickle",
+    "hammer", "axe", "hoe",
+]
+
+
+def _extract_required_tool(err):
+    """Parse 409 error response and return the tool id the server wants, or None.
+
+    Handles message formats like:
+      - "Need Axe"            → "axe"
+      - "Need pickaxe"        → "pickaxe"
+      - "Need an Axe tool"    → "axe"
+      - "Axe required"        → "axe"
+    """
+    if not err:
+        return None
+    msg = ""
+    if isinstance(err, dict):
+        msg = err.get("message") or ""
+        if not msg and "result" in err and isinstance(err["result"], dict):
+            msg = err["result"].get("message", "")
+    elif isinstance(err, str):
+        msg = err
+    if not msg:
+        return None
+    msg_lower = str(msg).lower()
+    for t in _KNOWN_TOOLS:
+        if t in msg_lower:
+            return t
+    return None
+
+
+async def action_clear_with_retry(x, y, blocker_type, max_attempts=2):
+    """Clear a tile's blocker, retrying once with the server's required tool on 409.
+
+    First attempt uses BLOCKER_TO_TOOL mapping (best guess). If server returns
+    409, extract the tool name from the error message and retry once. If second
+    attempt also fails, return the last response so caller can skip + log.
+
+    Returns (response_dict, attempts_used, last_tool_tried).
+    """
+    from src.game import tool_for_blocker  # local to avoid circular if any
+
+    first_tool = tool_for_blocker(blocker_type)
+    r = await action_clear(x, y, tool=first_tool)
+    if r and r.get("ok"):
+        return r, 1, first_tool
+    if not r or r.get("status") != 409 or max_attempts < 2:
+        return r, 1, first_tool
+    needed = _extract_required_tool(r)
+    if not needed or needed == first_tool:
+        return r, 1, first_tool
+    r2 = await action_clear(x, y, tool=needed)
+    return r2, 2, needed
 
 
 async def action_buy_seed(crop_id, qty=1):
@@ -783,20 +844,26 @@ async def run_cycle(cycle_index):
         await asyncio.sleep(post_batch * 0.7)
 
     # PHASE 3.5: Clear blockers (rocks/weeds/stumps — required before hoe/plant)
-    # Server returns 409 'Need Axe/Pickaxe' if we send wrong tool. tool_for_blocker()
-    # maps blocker type → tool. Skip + log on persistent 409 (likely missing tool).
+    # Server returns 409 'Need Axe/Pickaxe/...' if we send the wrong tool.
+    # Use action_clear_with_retry: first attempt uses BLOCKER_TO_TOOL mapping,
+    # on 409 we extract the required tool from the error message and retry once.
+    # Persistent 409 (likely missing tool from inventory) → skip + log.
     blockers = state.tiles_with_blockers()
     if blockers:
         cleared = 0
         skipped_for_tool = []
         for t in blockers[:6]:
             blocker_type = t.get("blocker", "") or ""
-            tool = tool_for_blocker(blocker_type)
-            r = await action_clear(t["x"], t["y"], tool=tool)
-            if r and not r.get("ok") and r.get("status") == 409:
-                skipped_for_tool.append((t["x"], t["y"], blocker_type, tool))
-            elif r and r.get("ok"):
+            r, attempts, last_tool = await action_clear_with_retry(
+                t["x"], t["y"], blocker_type
+            )
+            if r and r.get("ok"):
                 cleared += 1
+            else:
+                # Log full detail for diagnosis
+                status = (r or {}).get("status")
+                msg = _extract_required_tool(r) or (r or {}).get("reason", "?")
+                skipped_for_tool.append((t["x"], t["y"], blocker_type, last_tool, status, msg))
             await humanize.short_jitter(c_base, c_spread)
         msg = f"[CYCLE #{cycle_index}] clearBlocker cleared={cleared}"
         if skipped_for_tool:
