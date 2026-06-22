@@ -269,6 +269,28 @@ class GameState:
         else:
             self.tiles.append(new_tile)
 
+# Map blocker type → tool required to clear it.
+# Server returns 409 "Need Axe" / "Need Pickaxe" etc. if you send the wrong tool.
+# Keys are lowercased. Unknown blockers fall back to DEFAULT_CLEAR_TOOL.
+BLOCKER_TO_TOOL = {
+    # Rocks / stones → pickaxe
+    "rock": "pickaxe", "stone": "pickaxe", "rocks": "pickaxe", "boulder": "pickaxe",
+    # Trees / wood / stumps → axe
+    "tree": "axe", "stump": "axe", "wood": "axe", "log": "axe",
+    "branch": "axe", "twig": "axe", "trunk": "axe",
+    # Weeds / grass / debris → hoe (default fallback)
+    "weed": "hoe", "weeds": "hoe", "grass": "hoe", "debris": "hoe",
+}
+DEFAULT_CLEAR_TOOL = "hoe"
+
+
+def tool_for_blocker(blocker):
+    """Return the tool id the server expects for this blocker type."""
+    if not blocker:
+        return DEFAULT_CLEAR_TOOL
+    return BLOCKER_TO_TOOL.get(str(blocker).lower().strip(), DEFAULT_CLEAR_TOOL)
+
+
     # ----- tile filters -----
     def _has_blocker(self, tile):
         """True if tile has a blocker that must be cleared before hoe/plant.

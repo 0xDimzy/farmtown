@@ -44,7 +44,7 @@ load_dotenv(dotenv_path=_PROJECT_ROOT / ".env", override=False)
 sys.path.insert(0, str(_PROJECT_ROOT))
 from src import auth, game, humanize, net, socket_client  # noqa: E402
 from src.crops import CROPS, describe_crop, explain_crop_choice  # noqa: E402
-from src.game import GameState, new_action_id  # noqa: E402
+from src.game import GameState, new_action_id, tool_for_blocker  # noqa: E402
 from src.wallet import get_public_key, load_wallet  # noqa: E402
 
 
@@ -245,8 +245,18 @@ async def action_harvest(x, y):
     return await _emit("crop:harvest/request", {"roomId": ROOM_ID, "tileX": x, "tileY": y, "clientSentAt": int(time.time() * 1000)})
 
 
-async def action_clear(x, y):
-    return await _emit("crop:clear/request", {"roomId": ROOM_ID, "tileX": x, "tileY": y, "clientSentAt": int(time.time() * 1000)})
+async def action_clear(x, y, tool=None):
+    """Clear blocker (rocks/weeds/stumps) on tile.
+
+    Different blocker types need different tools. Without `tool`, _emit defaults
+    to 'hoe' (line 137), but the server returns 409 'Need Axe/Pickaxe' for
+    trees/rocks. Caller should pass the tool from BLOCKER_TO_TOOL map.
+    """
+    payload = {"roomId": ROOM_ID, "tileX": x, "tileY": y, "clientSentAt": int(time.time() * 1000)}
+    if tool:
+        # _emit won't override selectedTool if already present
+        payload["selectedTool"] = tool
+    return await _emit("crop:clear/request", payload)
 
 
 async def action_clear_dead(x, y):
@@ -772,15 +782,26 @@ async def run_cycle(cycle_index):
             await humanize.short_jitter(c_base, c_spread)
         await asyncio.sleep(post_batch * 0.7)
 
-    # PHASE 3.5: Clear blockers (rocks/weeds/stubs) — server returns 409
-    # "Clear blocker first" if you hoe/plant on a tile with non-'none' blocker.
-    # Must run BEFORE Phase 4 hoe/plant.
+    # PHASE 3.5: Clear blockers (rocks/weeds/stumps — required before hoe/plant)
+    # Server returns 409 'Need Axe/Pickaxe' if we send wrong tool. tool_for_blocker()
+    # maps blocker type → tool. Skip + log on persistent 409 (likely missing tool).
     blockers = state.tiles_with_blockers()
     if blockers:
-        print(f"[CYCLE #{cycle_index}] clearBlocker {len(blockers)} tiles (rocks/weeds/stubs)")
+        cleared = 0
+        skipped_for_tool = []
         for t in blockers[:6]:
-            await action_clear(t["x"], t["y"])
+            blocker_type = t.get("blocker", "") or ""
+            tool = tool_for_blocker(blocker_type)
+            r = await action_clear(t["x"], t["y"], tool=tool)
+            if r and not r.get("ok") and r.get("status") == 409:
+                skipped_for_tool.append((t["x"], t["y"], blocker_type, tool))
+            elif r and r.get("ok"):
+                cleared += 1
             await humanize.short_jitter(c_base, c_spread)
+        msg = f"[CYCLE #{cycle_index}] clearBlocker cleared={cleared}"
+        if skipped_for_tool:
+            msg += f" skipped={len(skipped_for_tool)} (need tool: {[(b[2], b[3]) for b in skipped_for_tool]})"
+        print(msg)
         await asyncio.sleep(post_batch * 0.7)
 
     # PHASE 4: Decide what to plant (smart, allow None → buy seeds)
