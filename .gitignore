@@ -1,0 +1,77 @@
+# ─── Secrets (NEVER commit) ───────────────────────────────────
+.env
+.env.*
+!.env.example
+*.env.bak.*
+
+# Supabase + FarmTown auth tokens (regenerated on first run)
+.auth-tokens.json
+.auth-tokens.json.*
+.auth.lock
+.wst-token.json
+.wst-token.json.*
+.turnstile-cache.json
+.supabase-session.json
+.supabase-session.json.dead
+
+# ─── Python venv (heavy, regeneratable) ──────────────────────
+venv/
+.venv/
+env/
+.python-version
+
+# ─── Python cache / build artifacts ──────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+
+# ─── Node (deprecated — Python is the active bot) ───────────
+node_modules/
+package.json
+package-lock.json
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ─── Runtime logs / probes (live-debug only) ─────────────────
+*.log
+*.log.*
+logs/
+recon/
+/tmp/bot_out*.log
+/tmp/cloak_*.log
+/tmp/farmtown_*.log
+/tmp/pool_*.json
+/tmp/ft-bundle.js
+/tmp/ft-bundle*.js
+
+# ─── Per-account state dirs (multi-wallet experiment) ────────
+state/
+wallets.json
+wallets2.json
+data/
+
+# ─── CloakBrowser / Chromium profile (was for old auth flow) ─
+.chrome-profile/
+.cloakbrowser-data/
+extensions_crx_cache/
+component_crx_cache/
+
+# ─── OS ──────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+
+# ─── Proxies / network ───────────────────────────────────────
+proxies.txt
+*.proxy.json
+
+# ─── IDE ─────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.iml
