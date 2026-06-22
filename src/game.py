@@ -269,28 +269,6 @@ class GameState:
         else:
             self.tiles.append(new_tile)
 
-# Map blocker type → tool required to clear it.
-# Server returns 409 "Need Axe" / "Need Pickaxe" etc. if you send the wrong tool.
-# Keys are lowercased. Unknown blockers fall back to DEFAULT_CLEAR_TOOL.
-BLOCKER_TO_TOOL = {
-    # Rocks / stones → pickaxe
-    "rock": "pickaxe", "stone": "pickaxe", "rocks": "pickaxe", "boulder": "pickaxe",
-    # Trees / wood / stumps → axe
-    "tree": "axe", "stump": "axe", "wood": "axe", "log": "axe",
-    "branch": "axe", "twig": "axe", "trunk": "axe",
-    # Weeds / grass / debris → hoe (default fallback)
-    "weed": "hoe", "weeds": "hoe", "grass": "hoe", "debris": "hoe",
-}
-DEFAULT_CLEAR_TOOL = "hoe"
-
-
-def tool_for_blocker(blocker):
-    """Return the tool id the server expects for this blocker type."""
-    if not blocker:
-        return DEFAULT_CLEAR_TOOL
-    return BLOCKER_TO_TOOL.get(str(blocker).lower().strip(), DEFAULT_CLEAR_TOOL)
-
-
     # ----- tile filters -----
     def _has_blocker(self, tile):
         """True if tile has a blocker that must be cleared before hoe/plant.
@@ -323,15 +301,15 @@ def tool_for_blocker(blocker):
         return [t for t in self.tiles if t.get("ownerState") == TILE_OWNER["OWNED"]
                 and (t.get("groundState") == TILE_GROUND["READY"]
                      or (t.get("groundState") == TILE_GROUND["PLANTED"]
-                         and t.get("readyAt") and t["readyAt"] <= now))]
+                         and t.get("readyAt") is not None and t["readyAt"] <= now))]
 
     def get_dead_tiles(self):
         now = _now_ms()
         return [t for t in self.tiles if t.get("ownerState") == TILE_OWNER["OWNED"]
                 and (t.get("groundState") == "dead"
                      or (t.get("groundState") == TILE_GROUND["PLANTED"]
-                         and t.get("diesAt") and t["diesAt"] <= now
-                         and (not t.get("readyAt") or t["readyAt"] > now)))]
+                         and t.get("diesAt") is not None and t["diesAt"] <= now
+                         and (t.get("readyAt") is None or t["readyAt"] > now)))]
 
     def get_buyable_plots(self):
         owned = {(t["x"], t["y"]) for t in self.tiles if t.get("ownerState") == TILE_OWNER["OWNED"]}
@@ -510,3 +488,25 @@ def _to_ms(v):
 def _now_ms():
     import time as _t
     return int(_t.time() * 1000)
+
+
+# Map blocker type → tool required to clear it.
+# Server returns 409 "Need Axe" / "Need Pickaxe" etc. if you send the wrong tool.
+# Keys are lowercased. Unknown blockers fall back to DEFAULT_CLEAR_TOOL.
+BLOCKER_TO_TOOL = {
+    # Rocks / stones → pickaxe
+    "rock": "pickaxe", "stone": "pickaxe", "rocks": "pickaxe", "boulder": "pickaxe",
+    # Trees / wood / stumps → axe
+    "tree": "axe", "stump": "axe", "wood": "axe", "log": "axe",
+    "branch": "axe", "twig": "axe", "trunk": "axe",
+    # Weeds / grass / debris → hoe (default fallback)
+    "weed": "hoe", "weeds": "hoe", "grass": "hoe", "debris": "hoe",
+}
+DEFAULT_CLEAR_TOOL = "hoe"
+
+
+def tool_for_blocker(blocker):
+    """Return the tool id the server expects for this blocker type."""
+    if not blocker:
+        return DEFAULT_CLEAR_TOOL
+    return BLOCKER_TO_TOOL.get(str(blocker).lower().strip(), DEFAULT_CLEAR_TOOL)
