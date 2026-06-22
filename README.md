@@ -33,6 +33,7 @@
 ```
 bot.py                   ← main loop (auth → snapshot → cycle phases)
 runner.py                ← orchestrator multi-wallet (1 bot.py subprocess per wallet, env + state terisolasi)
+monitor.py               ← companion tool: live tail semua log wallet + stats table (jalan di terminal lain)
 anticaptcha_solver.py    ← AntiCaptcha Turnstile solver (provider 1)
 twocaptcha_solver.py     ← 2Captcha Turnstile solver (provider 2)
 solver_factory.py        ← Pluggable dispatcher (baca SOLVER_PROVIDER dari .env)
@@ -316,6 +317,8 @@ Kalau lo punya akun `EXISTING` (udah main di game), `runner.py` bakal **otomatis
 
 ### Monitoring semua wallet
 
+**Quick &amp; dirty (gak perlu install apa-apa):**
+
 ```bash
 # Live tail semua log wallet (satu per file)
 ls -la state/*/bot.log
@@ -333,6 +336,43 @@ pkill -f "python3 runner.py"
 # ATAU
 pkill -f "python3 -u bot.py"
 ```
+
+**Recommended — pakai `monitor.py` (live tail + stats table):**
+
+Companion tool yang baca `state/*/bot.log` + `state/*/state.json` terus print ke satu terminal dengan label prefix + color coding per wallet.
+
+```bash
+# Terminal 1: spawn wallets (background, screen, atau tmux)
+python3 runner.py --no-socket
+
+# Terminal 2: watch semua wallet
+python3 monitor.py             # live tail + stats table setiap 5s
+python3 monitor.py --tail      # live tail aja (no stats)
+python3 monitor.py --stats     # stats table aja, refresh 5s (clear screen)
+python3 monitor.py --once      # print stats sekali, exit (buat cron / debug)
+```
+
+Output contoh (`--once` mode):
+```
+─── stats @ 14:32:01 ───
+[duwa] gold=8530 lvl=15 tiles=1802 last=14:31:42
+[satu] gold=4134 lvl=20 tiles=2304 last=14:31:55
+[tiga] gold=1200 lvl=8  tiles=512  last=14:30:18
+```
+
+Output `--tail` mode (live, interleaved dari semua wallet):
+```
+14:32:01 [satu] [CYCLE #142] starting (2304 tiles, gold=4134)
+14:32:01 [satu] [CYCLE #142] harvest 18 ready tiles
+14:32:02 [duwa] [CYCLE #98]  starting (1802 tiles, gold=8530)
+14:32:03 [tiga] [CYCLE #5]   starting (512 tiles, gold=1200)
+```
+
+Fitur:
+- **Color-coded** label (auto-disabled kalo output di-pipe ke file)
+- **Stable color** per label (hash → color index, gak berubah tiap restart)
+- **No external deps** (pure stdlib, ANSI codes doang)
+- **Graceful shutdown** (Ctrl+C tutup semua fd dengan bersih)
 
 ## Cara kerja
 Satu **cycle** itu satu loop pass:
